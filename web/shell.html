@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenTyrian</title>
+<link rel="icon" href="icon.png">
+<style>
+	html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+	#canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+	#overlay {
+		position: fixed; inset: 0; display: flex; flex-direction: column;
+		align-items: center; justify-content: center; gap: 20px;
+		background: #05070d; color: #aab4c8; text-align: center;
+		font: 16px/1.5 system-ui, sans-serif; padding: 16px; box-sizing: border-box;
+	}
+	#overlay[hidden] { display: none; }
+	#overlay img { width: 128px; height: 128px; }
+	h1 { margin: 0; font-size: 32px; color: #fff; }
+	p { margin: 0; max-width: 34em; }
+	a { color: #e8c25a; }
+	button {
+		font: inherit; font-weight: 600; padding: 10px 32px; border: 0; border-radius: 6px;
+		background: #d9a520; color: #14100a; cursor: pointer;
+	}
+	button:disabled { background: #2a3142; color: #aab4c8; cursor: default; }
+	button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="-1"></canvas>
+<div id="overlay">
+	<img src="icon.png" alt="">
+	<h1>OpenTyrian</h1>
+	<button id="play" disabled>Loading…</button>
+	<p id="message">Arrow keys or mouse to fly, Space or left button to fire, Enter to change
+	rear weapon mode, Ctrl and Alt for sidekicks, Esc for the menu, Alt+Enter for full screen.
+	Saved games stay in this browser.</p>
+	<p><a href="https://github.com/murbard/opentyrian/tree/web">Source code</a> (GPL), a browser port of
+	<a href="https://github.com/opentyrian/opentyrian">OpenTyrian</a></p>
+</div>
+<script>
+const canvas = document.getElementById('canvas');
+const overlay = document.getElementById('overlay');
+const play = document.getElementById('play');
+const message = document.getElementById('message');
+const SAVE_DIR = '/home/web_user/.config/opentyrian';
+
+let ended = false;
+
+// Show the overlay again once the game cannot continue.
+function finish(text) {
+	if (ended) return;
+	ended = true;
+	if (document.pointerLockElement) document.exitPointerLock();
+	message.textContent = text;
+	play.textContent = 'Restart';
+	play.disabled = false;
+	play.onclick = () => location.reload();
+	overlay.hidden = false;
+}
+
+var Module = {
+	canvas,
+	noInitialRun: true,
+	arguments: [],
+	preRun: [() => {
+		FS.mkdirTree(SAVE_DIR);
+		FS.mount(IDBFS, { autoPersist: true }, SAVE_DIR);
+		addRunDependency('saves');
+		FS.syncfs(true, err => {
+			if (err) console.warn('Saved games are unavailable:', err);
+			removeRunDependency('saves');
+		});
+	}],
+	setStatus(text) {
+		const m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text);
+		if (m && +m[2] > 100 && play.disabled)
+			play.textContent = `Loading… ${Math.floor(100 * m[1] / m[2])}%`;
+	},
+	onRuntimeInitialized() {
+		play.textContent = 'Play';
+		play.disabled = false;
+		// Starting from a click lets the browser enable sound.
+		play.onclick = () => {
+			overlay.hidden = true;
+			canvas.focus();
+			// Options in the URL, e.g. ?--no-xmas&--no-sound
+			const args = location.search.slice(1).split('&').filter(Boolean).map(decodeURIComponent);
+			callMain(args);
+		};
+		play.focus();
+	},
+	onExit(code) {
+		finish(code ? `The game stopped with error ${code}. The browser console has details.` : 'Thanks for playing.');
+	},
+	onAbort(what) {
+		finish(`The game crashed: ${what}`);
+	},
+	setFullscreen(on) {
+		if (on === !!document.fullscreenElement) return;
+		const done = on ? document.documentElement.requestFullscreen() : document.exitFullscreen();
+		done.catch(() => Module._web_fullscreen_changed(document.fullscreenElement ? 1 : 0));
+	},
+};
+
+document.addEventListener('fullscreenchange', () => {
+	const on = !!document.fullscreenElement;
+	Module._web_fullscreen_changed(on ? 1 : 0);
+	// Where supported, keep Escape for the game while in full screen.
+	if (navigator.keyboard && navigator.keyboard.lock) {
+		if (on) navigator.keyboard.lock(['Escape']).catch(() => {});
+		else navigator.keyboard.unlock();
+	}
+});
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+// A trap inside the game is fatal; other script errors need not be.
+for (const type of ['error', 'unhandledrejection'])
+	window.addEventListener(type, e => {
+		if ((e.error || e.reason) instanceof WebAssembly.RuntimeError)
+			finish('The game crashed. The browser console has details.');
+	});
+</script>
+{{{ SCRIPT }}}
+</body>
+</html>

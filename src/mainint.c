@@ -1445,6 +1445,11 @@ void JE_doInGameSetup(void)
 	//skipStarShowVGA = true;
 
 	mouseSetRelative(true);
+
+#ifdef __EMSCRIPTEN__
+	// Players close the tab rather than quit, so save now.
+	saveConfiguration();
+#endif
 }
 
 JE_boolean JE_inGameSetup(void)

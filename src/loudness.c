@@ -88,7 +88,11 @@ bool init_audio(void)
 	ask.freq = 11025 * OUTPUT_QUALITY;
 	ask.format = AUDIO_S16SYS;
 	ask.channels = 1;
+#ifdef __EMSCRIPTEN__
+	ask.samples = 512 * OUTPUT_QUALITY; // ~46 ms; the browser shares one thread between game and audio
+#else
 	ask.samples = 256 * OUTPUT_QUALITY; // ~23 ms
+#endif
 	ask.callback = audioCallback;
 
 	if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0)

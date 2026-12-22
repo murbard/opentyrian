@@ -27,6 +27,10 @@
 
 #include "SDL.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#endif
+
 #define SDL_POLL_INTERVAL 10
 
 JE_boolean ESCPressed;
@@ -173,9 +177,56 @@ void mouseGetRelativePosition(Sint32 *const out_x, Sint32 *const out_y)
 	mouseWindowYRelative = 0;
 }
 
+#ifdef __EMSCRIPTEN__
+static bool pointerIsLocked(void)
+{
+	EmscriptenPointerlockChangeEvent status;
+	return emscripten_get_pointerlock_status(&status) == EMSCRIPTEN_RESULT_SUCCESS && status.isActive;
+}
+
+/** Browsers release the mouse when Escape is pressed, without telling the page
+ *  about the key press.  Turn an unexpected release into that key press, so that
+ *  Escape opens the in-game menu the first time it is pressed. */
+static void handlePointerLockLoss(void)
+{
+	static bool wasLocked = false;
+	static bool keyIsHeld = false;
+	static Uint32 releaseTick = 0;
+
+	const bool locked = pointerIsLocked();
+
+	SDL_Event ev = { 0 };
+	ev.key.keysym.scancode = SDL_SCANCODE_ESCAPE;
+	ev.key.keysym.sym = SDLK_ESCAPE;
+
+	if (wasLocked && !locked && mouseRelativeEnabled)
+	{
+		ev.type = SDL_KEYDOWN;
+		SDL_PushEvent(&ev);
+
+		// Hold the key for a few frames; levels only look at which keys are down.
+		keyIsHeld = true;
+		releaseTick = SDL_GetTicks() + 100;
+	}
+	else if (keyIsHeld && SDL_TICKS_PASSED(SDL_GetTicks(), releaseTick))
+	{
+		ev.type = SDL_KEYUP;
+		SDL_PushEvent(&ev);
+
+		keyIsHeld = false;
+	}
+
+	wasLocked = locked && mouseRelativeEnabled;
+}
+#endif
+
 void handleSdlEvents(void)
 {
 	SDL_Event ev;
+
+#ifdef __EMSCRIPTEN__
+	handlePointerLockLoss();
+#endif
 
 	while (SDL_PollEvent(&ev))
 	{
@@ -338,6 +389,12 @@ void handleSdlEvents(void)
 				break;
 
 			case SDL_MOUSEBUTTONDOWN:
+#ifdef __EMSCRIPTEN__
+				// The browser may have refused to lock the mouse earlier.
+				if (mouseRelativeEnabled && !pointerIsLocked())
+					emscripten_request_pointerlock("#canvas", true);
+#endif
+
 				mapWindowPointToScreen(&ev.button.x, &ev.button.y);
 
 				if (mouseInputsCount < COUNTOF(mouseInputs))

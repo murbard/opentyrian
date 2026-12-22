@@ -27,6 +27,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#endif
+
 const char *const scaling_mode_names[ScalingMode_MAX] = {
 	"Center",
 	"Integer",
@@ -35,7 +40,11 @@ const char *const scaling_mode_names[ScalingMode_MAX] = {
 };
 
 int fullscreen_display;
+#ifdef __EMSCRIPTEN__
+ScalingMode scaling_mode = SCALE_ASPECT_8_5;
+#else
 ScalingMode scaling_mode = SCALE_INTEGER;
+#endif
 static SDL_Rect last_output_rect = { 0, 0, vga_width, vga_height };
 static SDL_Rect next_output_rect = { 0, 0, vga_width, vga_height };
 
@@ -55,8 +64,10 @@ static void deinit_renderer(void);
 static void init_texture(void);
 static void deinit_texture(void);
 
+#ifndef __EMSCRIPTEN__
 static int window_get_display_index(void);
 static void window_center_in_display(int display_index);
+#endif
 static void calc_dst_render_rect(SDL_Surface *src_surface, SDL_Rect *dst_rect);
 
 void init_video(void)
@@ -92,6 +103,15 @@ void init_video(void)
 		logFatal("Failed to create window: %s", SDL_GetError());
 		exit(EXIT_FAILURE);
 	}
+
+#ifdef __EMSCRIPTEN__
+	// The page's CSS decides the size of the canvas, usually not a multiple of 320x200.
+	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+
+	double canvas_w, canvas_h;
+	if (emscripten_get_element_css_size("#canvas", &canvas_w, &canvas_h) == EMSCRIPTEN_RESULT_SUCCESS)
+		SDL_SetWindowSize(main_window, (int)canvas_w, (int)canvas_h);
+#endif
 
 	reinit_fullscreen(fullscreen_display);
 	init_renderer();
@@ -174,6 +194,7 @@ static void deinit_texture(void)
 	}
 }
 
+#ifndef __EMSCRIPTEN__
 static int window_get_display_index(void)
 {
 	return SDL_GetWindowDisplayIndex(main_window);
@@ -189,6 +210,28 @@ static void window_center_in_display(int display_index)
 
 	SDL_SetWindowPosition(main_window, bounds.x + (bounds.w - win_w) / 2, bounds.y + (bounds.h - win_h) / 2);
 }
+#endif
+
+#ifdef __EMSCRIPTEN__
+
+/** Called by the page when the browser enters or leaves full-screen. */
+EMSCRIPTEN_KEEPALIVE void web_fullscreen_changed(int is_fullscreen)
+{
+	fullscreen_display = is_fullscreen ? 0 : -1;
+}
+
+void reinit_fullscreen(int new_display)
+{
+	// The page owns full-screen; the canvas always fills the page.
+	fullscreen_display = new_display < 0 ? -1 : 0;
+
+	EM_ASM({
+		if (Module['setFullscreen'])
+			Module['setFullscreen'](!!$0);
+	}, fullscreen_display != -1);
+}
+
+#else
 
 void reinit_fullscreen(int new_display)
 {
@@ -218,8 +261,20 @@ void reinit_fullscreen(int new_display)
 	}
 }
 
+#endif
+
 void video_on_win_resize(void)
 {
+#ifdef __EMSCRIPTEN__
+	// Resizing clears the canvas and menus only draw when something changes, so
+	// draw the last frame again.
+	calc_dst_render_rect(VGAScreen, &next_output_rect);
+
+	SDL_SetRenderDrawColor(main_window_renderer, 0, 0, 0, 255);
+	SDL_RenderClear(main_window_renderer);
+	SDL_RenderCopy(main_window_renderer, main_window_texture, NULL, &next_output_rect);
+	present_screen();
+#else
 	int w, h;
 	int scaler_w, scaler_h;
 
@@ -237,6 +292,7 @@ void video_on_win_resize(void)
 
 		SDL_SetWindowSize(main_window, w, h);
 	}
+#endif
 }
 
 void toggle_fullscreen(void)
@@ -249,8 +305,6 @@ void toggle_fullscreen(void)
 
 bool init_scaler(unsigned int new_scaler)
 {
-	int w = scalers[new_scaler].width,
-	    h = scalers[new_scaler].height;
 	int bpp = main_window_tex_format->BitsPerPixel; // TODOSDL2
 
 	scaler = new_scaler;
@@ -258,13 +312,15 @@ bool init_scaler(unsigned int new_scaler)
 	deinit_texture();
 	init_texture();
 
+#ifndef __EMSCRIPTEN__
 	if (fullscreen_display == -1)
 	{
 		// Changing scalers, when not in fullscreen mode, forces the window
 		// to resize to exactly match the scaler's output dimensions.
-		SDL_SetWindowSize(main_window, w, h);
+		SDL_SetWindowSize(main_window, scalers[scaler].width, scalers[scaler].height);
 		window_center_in_display(window_get_display_index());
 	}
+#endif
 
 	switch (bpp)
 	{

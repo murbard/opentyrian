@@ -3184,6 +3184,12 @@ void networkStartScreen(void)
 
 bool titleScreen(void)
 {
+#ifdef __EMSCRIPTEN__
+	// Players close the tab rather than quit, so save now.
+	saveConfiguration();
+	saveSaves();
+#endif
+
 	enum MenuItemIndex
 	{
 		MENU_ITEM_NEW_GAME = 0,
@@ -3489,6 +3495,9 @@ bool titleScreen(void)
 				fade_black(15);
 
 				setupMenu();
+#ifdef __EMSCRIPTEN__
+				saveConfiguration();
+#endif
 
 				restart = true;
 				break;

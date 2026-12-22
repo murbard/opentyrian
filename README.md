@@ -68,6 +68,18 @@ Network play is enabled automatically when SDL2_net is found.
 
 A Visual Studio solution is provided in `visualc/`.
 
+### Browser
+
+With the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)
+activated, or checked out next to this repository as `../emsdk`:
+
+    ./make_web.sh serve
+
+This builds the game and its data into `build/web/dist` and serves it at
+<http://localhost:8000>.  The directory can be hosted on any static web server.
+Saved games are kept in the browser.  Command-line options go in the URL,
+separated by `&`, e.g. `?--no-xmas&--no-sound`.  Network play is not supported.
+
 ## Command-Line Options
 
     -h, --help                   Show help about options
